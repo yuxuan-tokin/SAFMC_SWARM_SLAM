@@ -4,6 +4,73 @@ The ESP32-S3 builds a 2D occupancy map from eight ToF sensors and PX4 odometry.
 The main changes are tilt-aware scan projection and optional peer scan sharing.
 The laptop can display the grid computed on the drone.
 
+## Paired mapping experiment
+
+[Seed 17 video](experiments/swarm/seed-17.mp4) · [Seed 42 video](experiments/swarm/seed-42.mp4) · [Seed 83 video](experiments/swarm/seed-83.mp4) · [Per-drone results](experiments/swarm/results.json)
+
+![Final comparison for seed 17](experiments/swarm/seed-17.png)
+
+Each movie shows both trials simultaneously at 3× speed. Top row shows
+individual maps. Bottom row shows group maps. Mint follows the true path
+continuously. Orange follows the latest estimated graph, including revisions
+to earlier nodes. Purple and pink mark cells known only through peers.
+Each PGO counter counts accepted solves, including the final solve.
+
+| Seed | Mode | XY RMSE (cm) | Occupied surface RMSE (cm) | Known area | Surface coverage within 15 cm | Final peer constraints by drone 0 / 1 / 2 |
+|---|---|---:|---:|---:|---:|---|
+| 17 | Independent | 12.41 | 9.18 | 23.14% | 26.36% | 0 / 0 / 0 |
+| 17 | Shared | 8.72 | 6.71 | 53.38% | 61.80% | 0 / 2 / 2 |
+| 42 | Independent | 21.44 | 11.70 | 23.33% | 24.94% | 0 / 0 / 0 |
+| 42 | Shared | 16.39 | 8.55 | 53.62% | 62.18% | 0 / 2 / 3 |
+| 83 | Independent | 18.34 | 8.50 | 23.66% | 25.74% | 0 / 0 / 0 |
+| 83 | Shared | 18.60 | 8.58 | 54.57% | 58.16% | 0 / 3 / 3 |
+
+Sharing expanded coverage on every seed. Both errors improved on 17
+and 42 and rose slightly on 83. These three trials measure sharing and
+peer ICP together. They cannot isolate the effect of either feature.
+
+**Scoring.** Rows average three per-drone metrics equally. Position RMSE
+uses final corrected XY at all 48 node timestamps against simulated truth.
+Map RMSE uses distances from occupied cell centres to the nearest reference
+surface cell on the 5 cm raster at flight height. Unknown and free cells
+are excluded from this distance. Known area includes free and occupied
+cells. Surface coverage counts reference surface cells within 15 cm of a
+predicted hit. All three shared maps converge under ideal delivery, so
+they represent one group map. Different coverage changes the cells scored.
+
+**Arena.** Based on SAFMC 2027 Category Swarm Challenge Booklet pp. 10–12.
+The 18 × 18 m field has a 5 m start strip, then 11 × 6.5 m known and
+7 × 6.5 m reporting areas, then an 18 × 6.5 m unknown area. Modelled
+surfaces include the floor, three perimeter walls, two opposing inner
+wall structures, two randomly shifted unknown-area walls and six seeded
+pillars. Walls are 2 m high with assumed 20 cm thickness and at least
+2 m between separate structures. Pillars are 30 cm across and 2 m high
+with 50 cm diameter, 15 cm high bases. Clearance is at least 1.5 m
+from bases to walls and other bases. Netting is transparent to simulated
+rays. Victims, fires, reporting tasks and drone occlusion are omitted.
+
+**Inputs.** Three staggered starts share a corridor before splitting west,
+centre and east. The vehicles fly programmed routes at 1 m altitude,
+fixed yaw, 0.68 m/s cruise and 0.32 s ramps. Acceleration determines roll
+and pitch. Each seed reuses identical measurements across modes. Synthetic
+Gaussian noise uses 12 mm ToF depth SD, 2% independent invalid zones,
+3 mm PX4 horizontal jitter per axis, 0.25° tilt SD, per-axis velocity bias
+SD 0.005 m/s and random-walk SD 2 mm per 15 Hz step. No flight logs used.
+
+**Execution.** The host compiles the repository C motion history, projector,
+ICP, graph solver, peer constraints and occupancy code from base 056a911.
+The harness supplies synchronized timestamps, known starts and ideal ordered
+delivery of scans and revisions. It emulates scheduling on a PC, bypassing
+Wi-Fi, token delays, packet losses and ESP task contention. Each node has
+five snapshots 80 ms apart. Nodes start every 1.5 s. Solves run every five
+nodes and at finish. No future scans enter a solve. The viewer reads only
+saved states. Seed selection varies the room and noise together.
+
+**Reproduce on Windows.** Use PowerShell 7, Miniforge GCC with winpthreads
+in the cde1302-laptop environment, and Python with numpy, scipy, Pillow
+and imageio-ffmpeg. Run `./experiments/swarm/run.ps1` from the repository
+root. The build folder holds transient snapshots for video rendering.
+
 ## What changed
 
 - **Tilt compensation.** The old projector selected fixed middle rows. The
@@ -129,7 +196,7 @@ ETH NanoSLAM via Duncan Lau's ESP32-S3 firmware).
 | `components/esp-apriltag/` | AprilTag detector |
 | `components/mavlink/` | MAVLink component and generated C headers |
 | `laptop/` | Host-side mission, relay, visualization, and diagnostic tools |
-| `experiments/` | Bench procedure and the latest serial logs, grouped by ToF power source |
+| `experiments/swarm/` | Three paired mapping trials, metrics and MP4 comparisons |
 | `UREX_INTEGRATION.md` | Integration status and known limitations |
 
 Generated build output, editor databases, Python caches, and `sdkconfig.old` are intentionally
@@ -196,8 +263,7 @@ resulting ELF and binaries. This makes dirty development images reproducible wit
 committing unrelated work. Routine logs and evidence go into the ignored `run-logs/` directory so
 they do not accidentally bloat Git history. Evidence can contain Wi-Fi credentials from
 `sdkconfig`; keep it private or scrub secrets before sharing. Copy only review-worthy hardware logs
-into `experiments/` with descriptive filenames. Historical power-comparison logs
-remain in their original subdirectories.
+into `experiments/` with descriptive filenames.
 
 For a hardware run (monitor logs are saved under `run-logs/hardware/`):
 
@@ -325,20 +391,9 @@ validity and distance matrices in [`papers/2309.12008.pdf`, PDF page 10](../../p
 This is research context, not a competition requirement. The index reported
 `missing-or-stale`; it was queried as-is without regenerating artifacts.
 
-## Latest bench logs
-
-The preserved logs are indexed in [`experiments/README.md`](experiments/README.md#preserved-log-index).
-Power conditions are explicit in the directory names:
-
-- `experiments/with-external-tof-power/`
-- `experiments/without-external-tof-power/`
-
-The logs are evidence from props-off development runs, including failures. They are not proof that
-the firmware is ready for flight.
-
 ## Review focus
 
 The most relevant project changes are the NanoSLAM bridge and upload in `main/slam_bridge.c`, ToF
 acquisition and recovery in `main/tof_task.c`, PX4 pose handling (including jump-free SLAM odometry)
 in `main/mavlink_task.c`, and the SLAM implementation in `components/nanoslam/`. See `UREX_INTEGRATION.md` for the current
-status and `experiments/README.md` for reproduction steps and interpretation guidance.
+status and the paired mapping experiment above for reproduction steps and interpretation guidance.
