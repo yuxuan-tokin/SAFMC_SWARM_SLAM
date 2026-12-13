@@ -70,8 +70,11 @@ typedef struct {
 static struct sockaddr_in address[CAPACITY];
 static link_state_t *links;
 static int fd, self;
-static uint32_t session, revision, round_id;
-static bool holding;
+static uint32_t session, revision, request_id;
+static peer_turn_t token;
+static uint32_t verifying, verified_round;
+static int verify_peer;
+static bool confirmed;
 static int64_t last_turn, next_query;
 static record_t outgoing;
 static peer_packet_t tx;
@@ -92,6 +95,15 @@ static peer_header_t header(int i, uint8_t kind, uint32_t seq)
         .from=members[self].id, .to=members[i].id, .session=session,
         .target=links[i].session, .sequence=seq, .kind=kind
     };
+}
+
+static void status_fields(peer_header_t *h)
+{
+    h->epoch = links[0].session;
+    h->generation = token.generation;
+    h->received = token.received;
+    h->forwarded = token.forwarded;
+    h->holding = token.holding;
 }
 
 static void send_packet(int i, const void *p, size_t n)
@@ -139,6 +151,14 @@ static bool receive_batch(const peer_header_t *waiting)
         if (h->kind == PEER_QUERY) {
             peer_header_t reply = header(i, PEER_REPLY, h->sequence);
             reply.target = h->session;
+            if (h->target == session && l->session == h->session &&
+                h->epoch && h->epoch == links[0].session &&
+                peer_sync(&token,h->generation) && h->verify_round) {
+                if (self && i < self)
+                    peer_verify(&token,h->generation,h->verify_round);
+                reply.verify_round = h->verify_round;
+            }
+            status_fields(&reply);
             send_packet(i, &reply, sizeof reply);
             continue;
         }
@@ -150,7 +170,16 @@ static bool receive_batch(const peer_header_t *waiting)
                 memset(l, 0, sizeof *l);
                 l->session = h->session;
                 slam_bridge_peer_changed(h->from, h->session);
-                if (i == 0) { round_id = 0; holding = false; }
+                if (i == 0) { token = (peer_turn_t){0}; }
+            }
+            if (h->epoch && h->epoch == links[0].session &&
+                peer_sync(&token,h->generation) && verifying &&
+                i == verify_peer && h->sequence == verifying &&
+                h->verify_round == verified_round && h->session == tx.h.target) {
+                confirmed = true;
+                if (h->received == verified_round || (i && h->forwarded == verified_round) ||
+                    peer_newer(h->received,verified_round))
+                    token.forwarded = verified_round;
             }
             l->seen = now_ms();
             l->challenge = 0;
@@ -164,15 +193,7 @@ static bool receive_batch(const peer_header_t *waiting)
         if (h->kind == PEER_TOKEN) {
             if (!h->epoch || h->epoch != links[0].session ||
                 (self && i >= self)) continue;
-            /* Only the leader advances the round. A duplicate handoff
-             * gets another ACK but cannot buy another turn. */
-            if (!self) {
-                if (round_id != h->sequence) continue;
-                if (!holding) holding = true;
-            } else if (!round_id || peer_newer(h->sequence, round_id)) {
-                round_id = h->sequence;
-                holding = true;
-            } else if (h->sequence != round_id) continue;
+            if (!peer_accept(&token,h->generation,h->sequence,!self)) continue;
         } else if (h->kind == PEER_SCAN || h->kind == PEER_POSE) {
             int result = peer_fragment(&l->rx, &buffer.packet,
                                        (uint8_t *)&l->incoming, sizeof l->incoming);
@@ -191,22 +212,31 @@ static bool receive_batch(const peer_header_t *waiting)
     return false;
 }
 
+static void query(int i, uint32_t round)
+{
+    if (!++request_id) ++request_id;
+    links[i].challenge = request_id;
+    peer_header_t q = header(i, PEER_QUERY, request_id);
+    status_fields(&q);
+    q.verify_round = round;
+    send_packet(i,&q,sizeof q);
+}
+
 static void poll_peers(void)
 {
     if (now_ms() < next_query) return;
     next_query = now_ms() + 1000;
     for (int i = 0; i < member_count; ++i) {
         if (i == self) continue;
-        links[i].challenge = nonce();
-        peer_header_t q = header(i, PEER_QUERY, links[i].challenge);
-        send_packet(i, &q, sizeof q);
+        if (!verifying || i != verify_peer) query(i,0);
     }
 }
 
 static bool deliver(int i, size_t bytes)
 {
     for (int attempt = 0; attempt < 3; ++attempt) {
-        if (session != slam_bridge_session() || tx.h.target != links[i].session)
+        if ((tx.h.kind == PEER_TOKEN && (tx.h.generation != token.generation ||
+            tx.h.sequence != token.round)) || session != slam_bridge_session() || tx.h.target != links[i].session)
             return false;
         send_packet(i, &tx, sizeof tx.h + bytes);
         int64_t deadline = now_ms() + 45;
@@ -244,9 +274,8 @@ static bool online(int i)
 
 static void take_turn(void)
 {
-    holding = false;
-    if (self == 0 && ++round_id == 0) ++round_id;
-    uint32_t turn = round_id;
+    if (!self && !++token.round) ++token.round;
+    uint32_t turn = token.round, gen = token.generation;
     /* One new scan and one rotating pose update per destination. An
      * unreachable receiver keeps its own cursor and cannot starve others. */
     for (int i = 0; i < member_count; ++i) {
@@ -257,19 +286,38 @@ static void take_turn(void)
             ++l->next_scan;
         if (l->next_scan && publish(i, l->next_pose, false))
             l->next_pose = (l->next_pose + 1) % l->next_scan;
-        if (round_id != turn || session != slam_bridge_session()) return;
+        if (token.round != turn || token.generation != gen || session != slam_bridge_session()) return;
     }
     last_turn = now_ms();
-    int next = self + 1;
-    while (next < member_count && !online(next)) ++next;
-    if (next == member_count) next = 0;
-    if (next == self) { holding = true; return; }
-    if (!online(next)) return;
-    tx.h = header(next, PEER_TOKEN, turn);
-    tx.h.epoch = links[0].session;
-    /* ACK loss is ambiguous. Never grant a second recipient the same turn.
-     * The leader alone can recover by starting a later round. */
-    deliver(next, 0);
+    token.holding = 0;
+    for (int k = self+1; k <= member_count; ++k) {
+        int next = k == member_count ? 0 : k;
+        if (next == self) { token.holding = 1; return; }
+        if (!online(next)) continue;
+        tx.h = header(next, PEER_TOKEN, turn);
+        tx.h.epoch = links[0].session;
+        tx.h.generation = gen;
+        bool ack = deliver(next,0);
+        if (token.generation != gen || token.round != turn ||
+            session != slam_bridge_session()) return;
+        if (ack) { token.forwarded = turn; return; }
+        if (links[next].session != tx.h.target) return;
+        verify_peer = next;
+        verified_round = turn;
+        confirmed = false;
+        query(next,turn);
+        verifying = links[next].challenge;
+        int64_t deadline = now_ms()+45;
+        do {
+            vTaskDelay(1);
+            receive_batch(NULL);
+        } while (!confirmed && now_ms()<deadline);
+        verifying = 0;
+        if (!confirmed || token.forwarded == turn || token.round != turn ||
+            token.generation != gen || session != slam_bridge_session()) return;
+        /* Confirmed negative. Only higher members can be bypassed.
+         * If the leader missed the return, wait for leader recovery. */
+    }
 }
 
 void cslam_task(void *arg)
@@ -309,8 +357,9 @@ void cslam_task(void *arg)
                 memset(links, 0, member_count * sizeof *links);
                 session = current;
                 links[self].session = session;
-                revision = round_id = 0;
-                holding = !self;
+                revision = 0;
+                request_id = nonce();
+                token = (peer_turn_t){.generation=!self,.holding=!self};
                 last_turn = now_ms();
                 next_query = 0;
             }
@@ -318,9 +367,12 @@ void cslam_task(void *arg)
             receive_batch(NULL);
             int64_t elapsed = now_ms() - last_turn;
             /* Allow a full ring of bounded retry windows before recovery. */
-            if (!self && !holding && elapsed > 1000 + member_count * member_count * 600)
-                holding = true;
-            if (holding && elapsed >= 100) take_turn();
+            if (!self && !token.holding && elapsed > 1000 + member_count * member_count * 600)
+            {
+                peer_sync(&token,token.generation+1u ? token.generation+1u : 1u);
+                token.holding = 1;
+            }
+            if (token.holding && elapsed >= 100) take_turn();
             vTaskDelay(1);
         }
         close(fd);

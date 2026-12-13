@@ -18,6 +18,7 @@ static motion_pose_t origin;
 
 int initialize(int id) {
     self = id;
+    memset(records,0,sizeof(records));
     float angles[8];
     for (int s=0; s<8; ++s) angles[s]=(1-s)*M_PI/4;
     scan_set_geometry(angles,.037);

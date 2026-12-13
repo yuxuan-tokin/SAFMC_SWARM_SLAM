@@ -19,7 +19,7 @@ def pixel(xy):
 
 def movie(seed):
     data=[]
-    for mode in ('independent','shared'):
+    for mode in ('independent','lossy'):
         with np.load(f'build/{seed}-{mode}.npz') as archive:
             data.append(dict(archive))
     times=data[0]['times']
@@ -39,7 +39,7 @@ def movie(seed):
                 draw.text((x,61),txt,font=small,fill=color)
             for row,d in enumerate(data):
                 top=110+row*414
-                draw.text((18,top+157),['SOLO','SHARED'][row],font=label,fill=ink)
+                draw.text((18,top+157),['SOLO','LOSSY'][row],font=label,fill=ink)
                 for i in range(3):
                     left=110+386*i
                     cells=d['maps'][k,i].copy()
@@ -58,6 +58,10 @@ def movie(seed):
                     if d['commits'][k,i]:
                         draw.text((left+208,top),'POSES UPDATED',font=small,fill=orange)
         last=k
+        sent,lost,received,recoveries=data[1]['network'][k]
+        draw_stats = f'Packets lost  {lost}/{sent}       Peer scans received  {received}       Token recoveries  {recoveries}'
+        ImageDraw.Draw(canvas).rectangle((0,915,1280,959),fill=bg)
+        ImageDraw.Draw(canvas).text((110,922),draw_stats,font=label,fill=ink)
         image=canvas.copy()
         draw=ImageDraw.Draw(image)
         draw.text((867,19),f'{t:05.1f} s    /    Node {k+1 if t>=.4 else 0:02d}    /    3×',font=label,fill=ink)

@@ -4,14 +4,14 @@ The ESP32-S3 builds a 2D occupancy map from eight ToF sensors and PX4 odometry.
 The main changes are tilt-aware scan projection and optional peer scan sharing.
 The laptop can display the grid computed on the drone.
 
-## Paired mapping experiment
+## Mapping experiment with distance-dependent packet loss
 
-[Seed 17 video](experiments/swarm/seed-17.mp4) · [Seed 42 video](experiments/swarm/seed-42.mp4) · [Seed 83 video](experiments/swarm/seed-83.mp4) · [Per-drone results](experiments/swarm/results.json)
+[Seed 17 video](experiments/swarm/seed-17.mp4) Â· [Seed 42 video](experiments/swarm/seed-42.mp4) Â· [Seed 83 video](experiments/swarm/seed-83.mp4) Â· [Per-drone results](experiments/swarm/results.json)
 
 ![Final comparison for seed 17](experiments/swarm/seed-17.png)
 
-Each movie shows both trials simultaneously at 3× speed. Top row shows
-individual maps. Bottom row shows group maps. Mint follows the true path
+Each movie shows the independent and lossy trials together at 3Ã— speed. Top row shows
+individual maps. Bottom row shows group maps with loss. Mint follows the true path
 continuously. Orange follows the latest estimated graph, including revisions
 to earlier nodes. Purple and pink mark cells known only through peers.
 Each PGO counter counts accepted solves, including the final solve.
@@ -19,15 +19,42 @@ Each PGO counter counts accepted solves, including the final solve.
 | Seed | Mode | XY RMSE (cm) | Occupied surface RMSE (cm) | Known area | Surface coverage within 15 cm | Final peer constraints by drone 0 / 1 / 2 |
 |---|---|---:|---:|---:|---:|---|
 | 17 | Independent | 12.41 | 9.18 | 23.14% | 26.36% | 0 / 0 / 0 |
-| 17 | Shared | 8.72 | 6.71 | 53.38% | 61.80% | 0 / 2 / 2 |
+| 17 | Reliable | 9.35 | 7.59 | 53.12% | 56.49% | 0 / 2 / 2 |
+| 17 | Lossy | 8.85 | 8.25 | 53.12% | 59.73% | 0 / 2 / 2 |
 | 42 | Independent | 21.44 | 11.70 | 23.33% | 24.94% | 0 / 0 / 0 |
-| 42 | Shared | 16.39 | 8.55 | 53.62% | 62.18% | 0 / 2 / 3 |
+| 42 | Reliable | 15.56 | 12.19 | 53.11% | 50.19% | 0 / 2 / 2 |
+| 42 | Lossy | 15.46 | 12.76 | 53.16% | 50.35% | 0 / 2 / 2 |
 | 83 | Independent | 18.34 | 8.50 | 23.66% | 25.74% | 0 / 0 / 0 |
-| 83 | Shared | 18.60 | 8.58 | 54.57% | 58.16% | 0 / 3 / 3 |
+| 83 | Reliable | 18.60 | 8.77 | 54.58% | 58.13% | 0 / 3 / 3 |
+| 83 | Lossy | 18.60 | 8.73 | 54.55% | 58.13% | 0 / 3 / 3 |
 
-Sharing expanded coverage on every seed. Both errors improved on 17
-and 42 and rose slightly on 83. These three trials measure sharing and
-peer ICP together. They cannot isolate the effect of either feature.
+Both sharing modes use peer ICP and the same token schedule rules. Sharing
+more than doubled known area on every seed. With loss, trajectory error
+fell on 17 and 42 but rose slightly on 83 relative to solo mapping.
+Occupied surface error improved only on 17. These trials cannot separate
+the effects of sharing and peer ICP or establish that loss improves SLAM.
+
+**Radio model.** Each datagram including each ACK and retry gets an independent
+loss draw with probability `min(0.85, 0.01 + 0.001*d*d)`. Here d is the true
+separation in metres at the latest 24 Hz simulation sample. All drones fly
+at the same height. This synthetic stress test uses 2 ms successful exchanges
+and 45 ms timeouts. It omits walls in the radio model, interference, burst
+losses, socket queues and concurrent token circulation. The reliable mode
+sets loss to zero. See [packet counters](experiments/swarm/network.json).
+
+| Separation | Lost / sent | Loss |
+|---|---:|---:|
+| Under 5 m | 178 / 13,555 | 1.31% |
+| 5 to under 10 m | 665 / 9,174 | 7.25% |
+| 10 m or more | 1,146 / 6,579 | 17.42% |
+
+Of 24 handovers without an ACK after three tries, 13 checks confirmed
+receipt, five confirmed a missed return to the leader and six went
+unanswered. Six leader recoveries completed. No confirmed intermediate
+skips occurred naturally. Run `python test_network.py` from experiments/swarm
+after building for forced failures. Each shared trial received 282 unique
+scan deliveries by the final snapshot. Six more would require sending the
+last node from each drone to both peers after the simulation cutoff.
 
 **Scoring.** Rows average three per-drone metrics equally. Position RMSE
 uses final corrected XY at all 48 node timestamps against simulated truth.
@@ -35,12 +62,11 @@ Map RMSE uses distances from occupied cell centres to the nearest reference
 surface cell on the 5 cm raster at flight height. Unknown and free cells
 are excluded from this distance. Known area includes free and occupied
 cells. Surface coverage counts reference surface cells within 15 cm of a
-predicted hit. All three shared maps converge under ideal delivery, so
-they represent one group map. Different coverage changes the cells scored.
+predicted hit. Different coverage changes the cells scored.
 
-**Arena.** Based on SAFMC 2027 Category Swarm Challenge Booklet pp. 10–12.
-The 18 × 18 m field has a 5 m start strip, then 11 × 6.5 m known and
-7 × 6.5 m reporting areas, then an 18 × 6.5 m unknown area. Modelled
+**Arena.** Based on SAFMC 2027 Category Swarm Challenge Booklet pp. 10â€“12.
+The 18 Ã— 18 m field has a 5 m start strip, then 11 Ã— 6.5 m known and
+7 Ã— 6.5 m reporting areas, then an 18 Ã— 6.5 m unknown area. Modelled
 surfaces include the floor, three perimeter walls, two opposing inner
 wall structures, two randomly shifted unknown-area walls and six seeded
 pillars. Walls are 2 m high with assumed 20 cm thickness and at least
@@ -54,14 +80,14 @@ centre and east. The vehicles fly programmed routes at 1 m altitude,
 fixed yaw, 0.68 m/s cruise and 0.32 s ramps. Acceleration determines roll
 and pitch. Each seed reuses identical measurements across modes. Synthetic
 Gaussian noise uses 12 mm ToF depth SD, 2% independent invalid zones,
-3 mm PX4 horizontal jitter per axis, 0.25° tilt SD, per-axis velocity bias
+3 mm PX4 horizontal jitter per axis, 0.25Â° tilt SD, per-axis velocity bias
 SD 0.005 m/s and random-walk SD 2 mm per 15 Hz step. No flight logs used.
 
 **Execution.** The host compiles the repository C motion history, projector,
-ICP, graph solver, peer constraints and occupancy code from base 056a911.
-The harness supplies synchronized timestamps, known starts and ideal ordered
-delivery of scans and revisions. It emulates scheduling on a PC, bypassing
-Wi-Fi, token delays, packet losses and ESP task contention. Each node has
+ICP, graph solver, peer constraints, occupancy and token state functions.
+Python schedules serial turns and simulated datagrams with synchronized
+timestamps and known starts. It does not execute the ESP socket task or
+model CPU contention. Each node has
 five snapshots 80 ms apart. Nodes start every 1.5 s. Solves run every five
 nodes and at finish. No future scans enter a solve. The viewer reads only
 saved states. Seed selection varies the room and noise together.
@@ -71,11 +97,34 @@ in the cde1302-laptop environment, and Python with numpy, scipy, Pillow
 and imageio-ffmpeg. Run `./experiments/swarm/run.ps1` from the repository
 root. The build folder holds transient snapshots for video rendering.
 
+## Token handover and recovery
+
+Use wire version 3 on every group member. Older versions are rejected.
+Every second each member sends a QUERY to every other member. REPLY
+echoes the request ID. Both carry the leader session, generation, last
+received and last confirmed forwarded rounds, and holding flag. A peer
+remains online for 3.5 s after a matched reply.
+
+1. The lowest ID starts each round. Each holder offers one pending scan
+   and one rotating pose per online peer, then passes the token in ID order.
+2. Try TOKEN up to three times, waiting 45 ms for each ACK. A duplicate
+   gets another ACK without another turn.
+3. After three timeouts send a fresh QUERY for that exact round. A matched
+   receipt completes the transfer. A higher-ID recipient closes an unreceived
+   round before replying negative, so delayed TOKENs cannot undo a skip.
+   Continue to the next online member. The leader cannot be bypassed on return.
+4. With no answer within 45 ms, stop granting turns. A peer that received
+   the token can continue. If circulation stalls, only the lowest ID increments
+   the generation after 1000 + 600 times the squared group size in ms since
+   its last turn (6.4 s for three). Newer generations clear obsolete ownership
+   through status exchanges and tokens. Disconnected peers can temporarily
+   disagree. Recovery requires the lowest ID to remain available.
+
 ## What changed
 
 - **Tilt compensation.** The old projector selected fixed middle rows. The
   new projector rotates every zone using the drone attitude at capture time.
-  It selects zones within ±10° of world horizontal in each column. A tilted
+  It selects zones within Â±10Â° of world horizontal in each column. A tilted
   drone may use different rows across the same sensor. The projector also
   converts native axial depth into distance along each ray.
 - **Peer gossip.** A token schedules direct UDP exchanges over a common Wi-Fi
@@ -84,7 +133,7 @@ root. The build folder holds transient snapshots for video rendering.
   references for cross-drone ICP. Each drone optimizes its own trajectory.
   The lowest ID handles token recovery. A group can stall if that drone
   goes offline and the token is lost. See the roster setup below.
-- **Matched rates.** The standard 8×8 profile samples ToF at 15 Hz and
+- **Matched rates.** The standard 8Ã—8 profile samples ToF at 15 Hz and
   requests PX4 position and attitude at 15 Hz. ToF experiment profiles
   request their selected sensor rate. Equal rates still allow clock drift,
   message delays and different sensor capture times. Flight setpoints run
@@ -106,7 +155,7 @@ root. The build folder holds transient snapshots for video rendering.
    over 110 ms. A rejected sensor contributes no hits or free-space votes.
 4. **Project zones.** Rotate each zone and lens offset using the capture
    attitude. For accepted elevations, convert depth D to ray length
-   D / (cos(column angle) × cos(row angle)) using sensor-relative angles.
+   D / (cos(column angle) Ã— cos(row angle)) using sensor-relative angles.
    Supply native depth directly to scan_project_sensor. Converting it in
    the caller as well would place obstacles too far away.
 5. **Reduce each column.** Require at least two status 5 or 9 hits from
@@ -115,7 +164,7 @@ root. The build folder holds transient snapshots for video rendering.
    With no hits, at least two clear returns and no obstructed readings,
    mark a clear beam. Otherwise leave the column unknown.
 6. **Build a node.** Express five snapshots spaced 80 ms apart relative
-   to the node's first pose. At 8×8 this yields up to 320 endpoints.
+   to the node's first pose. At 8Ã—8 this yields up to 320 endpoints.
    Store the scan, raw odometry and map pose every 1.5 s. Recording stops
    adding nodes at 64. Even a scan with no hits can consume a node.
 7. **Match and optimize.** Every five nodes (nominally 7.5 s), if the
@@ -138,13 +187,13 @@ See [motion history](main/motion_history.c), [projection](components/nanoslam/sc
 
 ## Onboard group mapping
 
-The ESP builds a 640 × 640 grid at 5 cm per cell, covering north and east
-from −16 m inclusive to +16 m exclusive. Place the group origin near the
+The ESP builds a 640 Ã— 640 grid at 5 cm per cell, covering north and east
+from âˆ’16 m inclusive to +16 m exclusive. Place the group origin near the
 arena centre. Observations outside this window are clipped. The grid is
 independent of navigation. Bench mode and recording triggers are unchanged.
 
 1. Edit the example in [main/cslam_config.h](main/cslam_config.h) and replace
-   the sentinel with the actual roster. Give each drone a unique ID (0–30)
+   the sentinel with the actual roster. Give each drone a unique ID (0â€“30)
    and reserved IPv4 address. Measure the first recorded position in metres
    and clockwise yaw in radians in the group's common frame. Use the same
    roster and firmware protocol on every drone. A single member is valid.
@@ -165,8 +214,8 @@ Each group member sends its own scans and revised poses to all other members.
 Only lower IDs contribute ICP references. Every ESP reconstructs its own
 copy of the group map, using each owner/index once. Revisions replace poses.
 The background worker rebuilds after new observations and committed pose
-changes. A scan contributes at most one hit (+0.85) or miss (−0.40) per cell.
-Evidence saturates at ±5. Occupied requires probability above 65% and free
+changes. A scan contributes at most one hit (+0.85) or miss (âˆ’0.40) per cell.
+Evidence saturates at Â±5. Occupied requires probability above 65% and free
 below 19.6%. No-target rays stop before protected walls. Grid snapshots
 require about 1.52 MB plus 92 KB per group member in PSRAM, excluding the
 SLAM graph and transport. A failed allocation logs an error. Groups can
@@ -206,10 +255,10 @@ excluded from version control.
 
 See [the staged experiment guide](config/experiments/README.md) for manual flight,
 autonomous takeoff/landing, a rectangle with three-second corner holds and return
-home/landing, and native ToF recording at 8×8 15 Hz and 4×4 30 Hz. The four-run
+home/landing, and native ToF recording at 8Ã—8 15 Hz and 4Ã—4 30 Hz. The four-run
 sequence disables ToF acquisition for the first two flights and enables all eight
 sensors for the recording flights; NanoSLAM and camera tasks stay disabled.
-The default mission is 1 m × 1 m, 0.5 m above takeoff, 0.3 m/s; dimensions are
+The default mission is 1 m Ã— 1 m, 0.5 m above takeoff, 0.3 m/s; dimensions are
 command-line options. The 60 Hz eight-sensor profile exceeds the single 400 kHz
 mux bus's payload capacity and is provided as a saturation experiment.
 
@@ -236,7 +285,7 @@ python3 laptop/run_experiment.py --mode manual --drone-id 0 --record-tof
 
 Use one receiver per UDP port. Do not run the standalone telemetry monitor beside
 the experiment runner on the same port. Native frames are queued independently of
-the telemetry snapshot rate. The legacy 203-byte 8×8 heatmap stream remains
+the telemetry snapshot rate. The legacy 203-byte 8Ã—8 heatmap stream remains
 optional; experiment profiles disable it to avoid duplicate traffic.
 
 ## Build
@@ -334,7 +383,7 @@ python3 -m pytest -q laptop/tests/test_nanoslam_receive.py
 
 ## Live ToF sensor heatmaps
 
-The laptop viewer shows **all eight raw 8×8 grids** at once, with a shared distance
+The laptop viewer shows **all eight raw 8Ã—8 grids** at once, with a shared distance
 scale: **red is near, blue is far**. Every cell shows metres; `*` marks target
 status 9 (weak signal). Invalid status/range pixels are grey. Frames are labelled
 individually as fresh (up to 250 ms), recent (up to 1500 ms, dimmed), stale, offline,
@@ -348,7 +397,7 @@ python3 -m pip install matplotlib numpy
 python3 laptop/tof_heatmap.py
 ```
 
-The viewer listens on **UDP port 5007**. Set **Drone Configuration → Wifi SSID**,
+The viewer listens on **UDP port 5007**. Set **Drone Configuration â†’ Wifi SSID**,
 **Wifi Password**, and **Laptop telemetry destination IPv4 address** (`CONFIG_HOST_IPV4_ADDR`, the laptop's Wi-Fi
 IPv4 address), then build and flash the updated firmware using the logged workflow
 above. The laptop and ESP32 must be on a network that allows them to reach one
@@ -381,7 +430,7 @@ index defaults to this checkout's `sdkconfig` (or Kconfig's default 0 if absent)
 override it with `--front-idx 1` to match another board. Grids preserve raw row/column
 order; individual sensor mounting rotation and lens mirroring are not corrected.
 Hover over a cell to see its raw millimetres, target status, and frame age in the
-Matplotlib status bar. The diagnostic range defaults to 50–4000 mm (`--min-mm` and
+Matplotlib status bar. The diagnostic range defaults to 50â€“4000 mm (`--min-mm` and
 `--max-mm`); the flight navigation code separately gates ranges at 3000 mm.
 Freshness labels describe sensor data, independently of valid target count.
 

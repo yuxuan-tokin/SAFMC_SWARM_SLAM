@@ -4,6 +4,7 @@ import json
 import shutil, os
 from pathlib import Path
 import numpy as np
+from network import Network
 from score import reference, score
 
 BUILD = Path("build")
@@ -134,7 +135,8 @@ def grid(lib,count,shared):
     return ((crop[:,:,None]>>np.arange(0,8,2,dtype=np.uint8))&3).reshape(360,360)[::-1]
 
 
-def trial(seed,libs,inputs,room,shared):
+def trial(seed,libs,inputs,room,mode):
+    shared = mode != "independent"
     walls,pillars,tracks=room
     truth=reference(walls,pillars)
     maps=np.empty((NODES,3,360,360),np.uint8)
@@ -145,7 +147,13 @@ def trial(seed,libs,inputs,room,shared):
     records=C.create_string_buffer(1436)
     for i,lib in enumerate(libs):
         assert lib.initialize(i)==len(records)
+    radio = Network(libs,tracks,seed,mode=="lossy") if shared else None
+    counters = []
     for k in range(NODES):
+        if radio:
+            radio.advance(1500*k+400,k+1)
+            counters.append([radio.stats['total_sent'],radio.stats['total_lost'],
+                             len(radio.received),radio.stats['recoveries']])
         for i,lib in enumerate(libs):
             inputs[i](k)
             if (k+1)%5==0 or k==NODES-1:
@@ -153,15 +161,14 @@ def trial(seed,libs,inputs,room,shared):
             for j in range(k+1):
                 lib.export_node(j,records)
                 estimates[k,i,j]=np.frombuffer(records,'f',2)
-                if shared and (j==k or commits[k,i]):
-                    for peer,other in enumerate(libs):
-                        if i!=peer:
-                            assert other.receive(i,j,k+1,records,j!=k)
         for i,lib in enumerate(libs):
             own[k,i]=grid(lib,k+1,False)
             maps[k,i]=grid(lib,k+1,True) if shared else own[k,i]
-    mode='shared' if shared else 'independent'
-    np.savez_compressed(BUILD/f'{seed}-{mode}',maps=maps,own=own,tracks=tracks,
+    if radio:
+        radio.stats['unique_scans_received']=len(radio.received)
+        radio.stats['available_scans']=6*NODES
+        networks[f'{seed}-{mode}']=dict(radio.stats)
+    np.savez_compressed(BUILD/f'{seed}-{mode}',network=counters,maps=maps,own=own,tracks=tracks,
                         estimates=estimates,commits=commits,surface=truth[1],times=TIMES)
     for i in range(3):
         delta=estimates[-1,i]-route(i,TIMES)
@@ -174,9 +181,12 @@ if __name__=='__main__':
     runtime=os.add_dll_directory(str(Path.home()/"miniforge3/envs/cde1302-laptop/Library/bin"))
     libs=[library(i) for i in range(3)]
     rows=[]
+    networks={}
     for seed in [17,42,83]:
         room=arena(seed)
         inputs=[measurements(lib,seed,i,*room[:2]) for i,lib in enumerate(libs)]
-        for shared in [False,True]:
-            rows.extend(trial(seed,libs,inputs,room,shared))
+        for mode in ("independent","reliable","lossy"):
+            rows.extend(trial(seed,libs,inputs,room,mode))
     Path('results.json').write_text(json.dumps(rows,indent=2)+'\n')
+
+    Path('network.json').write_text(json.dumps(networks,indent=2)+'\n')

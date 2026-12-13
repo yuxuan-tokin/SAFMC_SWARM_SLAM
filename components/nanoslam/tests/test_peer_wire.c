@@ -46,10 +46,24 @@ int main(void)
     p.h.group=256; assert(!valid(&p,12)); p.h.group=0;
     p.h.from=0; p.h.index=64;
     assert(!valid(&p,12));
-    p.h.kind=PEER_TOKEN; p.h.index=0; p.h.size=0;
+    p.h.epoch=101; p.h.generation=1; p.h.kind=PEER_TOKEN; p.h.index=0; p.h.size=0;
     assert(valid(&p,0) && !valid(&p,1));
     p.h.schema++;
     assert(!valid(&p,0));
     assert(peer_newer(1,UINT32_MAX) && !peer_newer(UINT32_MAX,1));
+    peer_turn_t t = {0};
+    assert(peer_accept(&t,1,7,0));
+    t.holding = 0;
+    assert(peer_accept(&t,1,7,0) && !t.holding);
+    assert(peer_verify(&t,1,7));
+    assert(!peer_verify(&t,1,8));
+    assert(!peer_accept(&t,1,8,0));
+    assert(peer_accept(&t,1,9,0));
+    assert(peer_sync(&t,2) && !t.holding && !t.received);
+    assert(!peer_accept(&t,1,10,0));
+    assert(peer_accept(&t,2,1,0));
+    peer_turn_t leader = {.generation=2,.round=4};
+    assert(!peer_accept(&leader,2,3,1));
+    assert(peer_accept(&leader,2,4,1));
     puts("peer wire tests passed");
 }
