@@ -1,0 +1,21 @@
+build/
+run-logs/
+.cache/
+.vscode/
+sdkconfig.old
+
+# Python tooling caches
+__pycache__/
+*.py[cod]
+
+# Local editor and operating-system files
+*.swp
+*.swo
+.DS_Store
+
+# ESP-IDF monitor/editor locks
+*.lock
+
+# Isolated local experiment configurations contain Wi-Fi credentials
+build-experiments/
+results/
