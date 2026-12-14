@@ -16,18 +16,16 @@ be accompanied by, or offer, the corresponding source.
 
 | File | Role |
 | --- | --- |
-| `scan.c` | Reduce each frame to one range per column (median of the centre rows: 2-5 of 8x8, 1-2 of 4x4; rows must agree within 100 mm), project 5 frames x 8 sensors x 8 (or 4) columns to points |
+| `scan.c` | Project native axial depths with capture-time attitude, select zones within ±10° of world horizontal and reduce agreeing rows to one XY endpoint per column |
 | `slam_graph.c` | Up to 64 poses, their raw odometry poses and scans (scans in PSRAM) |
 | `icp/icp_line.c` | Point-to-line ICP (default), ported from `laptop/offline_slam.py` |
 | `icp/icp.c` | Point-to-point ICP with SVD (ETH/Friess), selectable |
 | `slam.c` | ICP constraints between consecutive scans and to the closest earlier pose (loop closure), gated on correction size and match quality, then `ls_slam_odometry` with raw-odometry edges and per-axis weights |
 | `ls-slam/` | ETH Gauss-Newton solver: sparse H, reverse Cuthill-McKee ordering, sparse Cholesky, 3 iterations; per-axis edge weights added |
 
-ToF settings that matter for SLAM are recorded in
-[`experiments/tof-integration-time-2026-11-08.md`](../../experiments/tof-integration-time-2026-11-08.md).
-The 2026-11-13 flight tests and fixes (heading weight, no-target free space, ICP frame, mission
-layout, health-check race) are in
-[`experiments/flight-tests-2026-11-13.md`](../../experiments/flight-tests-2026-11-13.md).
+See the [onboard pipeline](../../README.md#slam-pipeline) for preprocessing,
+timing, peer exchange and mapping. The [simulation repository](https://github.com/yuxuan-tokin/SAFMC-3D)
+contains the replay comparisons.
 
 ## Differences from ETH NanoSLAM
 
@@ -41,11 +39,11 @@ Details follow in the sections below.
 | 3 | ICP edges 20x the information of odometry, in every axis (x, y, yaw alike) | Per-axis: odometry 8 cm / 0.1 deg, ICP 3 cm / 3 deg (`CONFIG_NANOSLAM_ETH_WEIGHTS` restores ETH) | PX4's gyro heading (<= 0.03 deg/s drift) is much better than one ICP match (+-1-2 deg, outliers to 8 deg); ETH's weights let ICP noise rotate whole maps 3-7 deg. Heading now follows PX4; ICP corrects position |
 | 4 | Loop-closure constraints only; their off-diagonal Hessian entries are inserted (overwrite) | ICP constraints between consecutive scans as well as loop closures; entries accumulated | A consecutive-scan constraint shares its pose pair with an odometry edge; overwriting gave -20 instead of -21 and a wrong step |
 | 5 | Sparse capacity 9 x MAX_SIZE; overflow halts the processor | Full lower triangle in PSRAM; overflow detected, solve rejected | A real 34-pose flight needed 1748 > 1728 entries |
-| 6 | At most 50 constraints | 128, uploaded in chunks | A 43-pose flight produced at least 64 constraints; a lower cap drops loop closures |
+| 6 | At most 50 constraints | 128 plus GRAPH_MAX_POSES, uploaded in chunks | A 43-pose flight produced at least 64 constraints; a lower cap drops loop closures |
 | 7 | 8x8 only, 4 sensors | 8 sensors, 8x8 or 4x4; headings from the ToF angle table | Sensor ring and 4x4 profile support |
-| 8 | Runs on a GAP9 co-processor; the STM32 host requests scan matches and reads poses back over SPI | Runs on the ESP32-S3 flight MCU; graph uploaded after landing, map built on the laptop | Project hardware and design |
+| 8 | Runs on a GAP9 co-processor; the STM32 host requests scan matches and reads poses back over SPI | Runs on the ESP32-S3 flight MCU; grid built onboard, optional graph upload after landing | Project hardware and design |
 | 9 | ICP on world-frame points (rotation about the world origin) | ICP in a frame centred on the reference pose | PX4's origin drifts with removed position resets; on 2026-11-13 run 2 every pose sat ~77 m from it and point-to-line rejected all 68 matches as unobservable. Replay of that flight: 0/47 -> 33/47 consecutive, 0/21 -> 12/21 loops. Test: `test_end_to_end_room_loop_at(..., 80.0f)` |
-| 10 | Beams with no return are dropped | Columns with nothing within 2.5 m in >= 2 centre rows are uploaded as `SCAN_NO_TARGET` (-2); ICP ignores them | Lets the laptop map mark the room's interior free (free space up to 2.5 m, stopping at known walls) |
+| 10 | Beams with no return are dropped | Clear beams from qualifying rows inform the grid and are excluded from ICP | Prevents clearing through protected walls |
 
 ### Edge weighting and odometry (items 2 and 3)
 
