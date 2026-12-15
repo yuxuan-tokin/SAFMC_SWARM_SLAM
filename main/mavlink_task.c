@@ -528,18 +528,15 @@ static void parse_incoming(void)
             mavlink_msg_local_position_ned_decode(&msg, &pos);
 
             xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-            /* Detect PX4 estimator position resets: a step between two
-             * samples far larger than the reported velocity allows. Replace
-             * the step with velocity * dt in the jump-free SLAM position so
-             * SLAM never sees the jump (ported from Duncan's firmware). x/y
-             * stay raw PX4, since setpoints are in PX4's frame. */
+            /* Keep raw PX4 XY for SLAM. The replay also compiles this block. */
             if (s_state.last_pos_ms != 0) {
+                enum { SLAM_JUMP_CORRECTION_ENABLED = 0 };
                 float dt = (float)(pos.time_boot_ms - s_state.pos_boot_ms) / 1000.0f;
                 if (dt <= 0.0f || dt > 0.5f) dt = 0.05f;
                 float step_x = pos.x - s_state.x, step_y = pos.y - s_state.y;
                 float exp_x = pos.vx * dt, exp_y = pos.vy * dt;
                 float err = hypotf(step_x - exp_x, step_y - exp_y);
-                if (err > POS_JUMP_MIN_M) {
+                if (SLAM_JUMP_CORRECTION_ENABLED && err > POS_JUMP_MIN_M) {
                     s_state.slam_off_x += step_x - exp_x;
                     s_state.slam_off_y += step_y - exp_y;
                     s_state.pos_resets++;

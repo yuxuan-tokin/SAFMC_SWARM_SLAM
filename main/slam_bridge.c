@@ -418,7 +418,7 @@ static void reset_run(void) {
 static bool record_pose(void) {
     static scan_t sc;
     drone_state_t st = mavlink_get_state();
-    /* Jump-free odometry: PX4 estimator resets can shift whole segments */
+    /* SLAM uses raw PX4 position while jump correction is disabled. */
     float x = st.slam_x, y = st.slam_y, yaw = st.heading;
 #if CONFIG_NANOSLAM_CSLAM_ENABLED
     /* Bind the first fresh odometry sample, even if its scan is unusable.

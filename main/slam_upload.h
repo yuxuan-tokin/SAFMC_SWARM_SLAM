@@ -74,7 +74,7 @@ typedef struct __attribute__((packed)) {
     slam_upload_header_t hdr;
     uint16_t node;
     uint16_t reserved;
-    float    raw[3];        /* jump-free PX4 odometry, NED: north, east, yaw (cw) */
+    float    raw[3];        /* SLAM input odometry, NED: north, east, yaw (cw) */
     float    optimised[3];  /* graph pose after LS-SLAM, same frame */
     slam_upload_frame_t frames[SCAN_NUM_FRAMES];
 } slam_upload_node_t;       /* 1460 bytes */

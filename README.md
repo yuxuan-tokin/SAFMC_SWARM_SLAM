@@ -413,6 +413,6 @@ This is research context, not a competition requirement. The index reported
 ## Review focus
 
 The most relevant project changes are the NanoSLAM bridge and upload in `main/slam_bridge.c`, ToF
-acquisition and recovery in `main/tof_task.c`, PX4 pose handling (including jump-free SLAM odometry)
+acquisition and recovery in `main/tof_task.c`, PX4 pose handling (raw XY for SLAM while SLAM_JUMP_CORRECTION_ENABLED is 0)
 in `main/mavlink_task.c`, and the SLAM implementation in `components/nanoslam/`. See `UREX_INTEGRATION.md` for the current
 status and the paired mapping experiment above for reproduction steps and interpretation guidance.
