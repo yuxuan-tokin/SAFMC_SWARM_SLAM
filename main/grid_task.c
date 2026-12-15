@@ -59,7 +59,8 @@ void grid_forget(uint8_t id) {
     xSemaphoreGive(lock);
 }
 
-bool grid_store(uint8_t id, uint16_t index, const slam_pose_t *pose, const scan_t *scan) {
+bool grid_store(uint8_t id, uint16_t index, const slam_pose_t *pose, const scan_t *scan, const scan_t **stored) {
+    if (stored) *stored=NULL;
     if (!worker || id>=IDS || index>=GRAPH_MAX_POSES) return false;
     xSemaphoreTake(lock,portMAX_DELAY);
     if (!layers[id] && scan) {
@@ -73,6 +74,9 @@ bool grid_store(uint8_t id, uint16_t index, const slam_pose_t *pose, const scan_
         e->pose=*pose;
         e->valid=dirty=true;
     }
+    /* Layer allocations stay at fixed addresses. Only reset/forget can
+     * invalidate scan bytes, both serialized with ICP by the peer mutex. */
+    if (ok && stored) *stored=&e->scan;
     xSemaphoreGive(lock);
     return ok;
 }

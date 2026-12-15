@@ -37,19 +37,19 @@ int main(void) {
     slam_pose_t start = {10, 20, 0}, local = {12, 20, 0}, peer = local;
     assert(slam_graph_add(&start, &start, &empty) == 0);
     assert(slam_graph_add(&start, &start, &empty) == 1);
-    assert(!slam_peer_scan(3, 1, 0, 0, &peer, &scan));
-    assert(!slam_peer_scan(4, 1, 0, 0, &peer, &scan));
-    assert(!slam_peer_scan(0, 1, GRAPH_MAX_POSES, 0, &peer, &scan));
-    assert(slam_peer_scan(0, 1, 0, 0, &peer, &scan));
-    assert(!slam_peer_scan(0, 2, 0, 0, &peer, &scan));
+    assert(!slam_peer_scan_ref(3, 1, 0, 0, &peer, &scan));
+    assert(!slam_peer_scan_ref(4, 1, 0, 0, &peer, &scan));
+    assert(!slam_peer_scan_ref(0, 1, GRAPH_MAX_POSES, 0, &peer, &scan));
+    assert(slam_peer_scan_ref(0, 1, 0, 0, &peer, &scan));
+    assert(!slam_peer_scan_ref(0, 2, 0, 0, &peer, &scan));
     solve(0, 0); /* remote arrives first, both local nodes are far away */
     assert(slam_graph_add(&local, &local, &scan) == 2);
     solve(1, 1);
-    assert(slam_peer_scan(0, 1, 0, 0, &peer, &scan));
+    assert(slam_peer_scan_ref(0, 1, 0, 0, &peer, &scan));
     solve(0, 1);
-    /* Evict all raw scans. Retain the measurement, apply the newer pose once. */
+    /* Fill the recent reference list. Retain the measurement, apply the newer pose once. */
     for (unsigned i = 0; i < GRAPH_MAX_POSES; i++)
-        assert(slam_peer_scan(1, 9, i, 0, &start, &empty));
+        assert(slam_peer_scan_ref(1, 9, i, 0, &start, &empty));
     peer.x += 0.1f;
     assert(slam_peer_pose(0, 1, 0, 2, &peer));
     assert(slam_peer_pose(0, 1, 0, 1, &local));
@@ -66,9 +66,36 @@ int main(void) {
     solve(0, 0); /* implausible revision */
     slam_peer_forget(0);
     assert(slam_peer_pose(0, 2, 0, 1, &local));
-    assert(slam_peer_scan(0, 2, 0, 0, &peer, &scan)); /* stale scan pose */
-    solve(GRAPH_MAX_POSES, 1);
+    assert(slam_peer_scan_ref(0, 2, 0, 0, &peer, &scan)); /* stale scan pose */
+    solve(GRAPH_MAX_POSES + 1, 1); /* all 64 surviving records plus the replacement peer */
     slam_peer_reset(3);
+    solve(0, 0);
+    /* A peer observed the location long before we arrived. The remaining
+     * 127 scans are out of range. Reusing one immutable scan is intentional. */
+    slam_pose_t far = {100,100,0};
+    assert(slam_peer_scan_ref(0,1,0,0,&local,&scan));
+    for (unsigned i=1;i<128;i++)
+        assert(slam_peer_scan_ref(i/64,1,i%64,0,&far,&empty));
+    solve(1,1);
+    slam_peer_forget(0);
+    solve(0,0);
+    /* 25 members. Only the first and last peer records are close.
+     * One factor is allowed per local pose. Removing the last peer
+     * must expose the oldest valid reference again. */
+    slam_peer_reset(24);
+    for (unsigned id = 0; id < 24; ++id) {
+        for (unsigned k = 0; k < GRAPH_MAX_POSES; ++k) {
+            bool close = (id == 0 && k == 0) || (id == 23 && k == GRAPH_MAX_POSES-1);
+            assert(slam_peer_scan_ref(id, 1, k, 0, close ? &local : &far,
+                                      close ? &scan : &empty));
+        }
+    }
+    solve(1, 1);
+    slam_peer_forget(23);
+    solve(1, 1);
+    slam_peer_forget(0);
+    solve(0, 0);
+    slam_peer_reset(24);
     solve(0, 0);
     puts("ordered peer graph tests passed");
     return 0;

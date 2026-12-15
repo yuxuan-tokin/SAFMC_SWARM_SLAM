@@ -28,7 +28,10 @@
  * Poses are in the common map frame. Only lower IDs can constrain us. */
 void slam_peer_reset(uint8_t self_id);
 void slam_peer_forget(uint8_t peer);
-bool slam_peer_scan(uint8_t peer, uint32_t session, uint16_t index,
+/* Borrows the map layer's immutable scan through peer_forget/reset.
+ * Never pass a packet or other temporary buffer. */
+#define SLAM_PEER_SHARED_STORAGE 1
+bool slam_peer_scan_ref(uint8_t peer, uint32_t session, uint16_t index,
                     uint32_t revision, const slam_pose_t *pose, const scan_t *scan);
 bool slam_peer_pose(uint8_t peer, uint32_t session, uint16_t index,
                     uint32_t revision, const slam_pose_t *pose);

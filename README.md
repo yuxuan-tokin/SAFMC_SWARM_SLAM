@@ -94,6 +94,27 @@ uncertainties, separate from the noise applied by any simulator. The
 latest optimized pose composed with the inverse raw pose gives the
 map-to-odometry transform for subsequent nodes.
 
+## Shared peer scan storage
+
+One map layer per drone owns up to 64 immutable scans. Only lower-ID peers
+can supply ICP references. The local graph retains its own 64-node capacity.
+The 64 most recent remote references keep their previous matching priority.
+The optimizer then checks older unmatched scans by peer ID and node index.
+At most one peer constraint is retained per non-anchor local pose. Revisions
+update the target from the original measurement. The ICP thresholds, graph
+weights, scan timing, token protocol and wire layout are unchanged.
+
+The grid returns a stable scan address on successful insertion. Callers must
+hold the peer mutex during import, optimization and session invalidation.
+Invalidate peer references and reset their map layer within one critical
+section. PC hosts must pass persistent geometry to slam_peer_scan_ref,
+never a temporary receive packet.
+
+The ESP32-S3 compiler reports 57,596 bytes for the optional peer graph,
+down from 140,796 bytes at 37cec64. This saves 83,200 bytes (81.25 KiB)
+when allocated. It excludes map layers, local graph, communications and
+allocator overhead. More old matches can increase CPU time on large teams.
+
 ## Onboard group mapping
 
 The ESP builds a 640 × 640 grid at 5 cm per cell, covering north and east

@@ -192,7 +192,7 @@ void slam_bridge_peer_changed(uint8_t source, uint32_t session) {
     xSemaphoreTake(s_peer_mutex, portMAX_DELAY);
     if (s_session && s_remote_session[source] != session) {
         grid_forget(source);
-        if (s_accept_peers && source < CONFIG_DRONE_ID) slam_peer_forget(source);
+        if (source < CONFIG_DRONE_ID) slam_peer_forget(source);
         s_remote_session[source] = session;
     }
     xSemaphoreGive(s_peer_mutex);
@@ -207,12 +207,13 @@ bool slam_bridge_import(uint32_t local_session, uint8_t source, uint32_t session
     if (local_session && local_session == s_session) {
         if (s_remote_session[source] != session) {
             grid_forget(source);
-            if (s_accept_peers && source < CONFIG_DRONE_ID) slam_peer_forget(source);
+            if (source < CONFIG_DRONE_ID) slam_peer_forget(source);
             s_remote_session[source] = session;
         }
-        ok = grid_store(source,index,pose,scan);
+        const scan_t *stored = NULL;
+        ok = grid_store(source,index,pose,scan,&stored);
         if (s_accept_peers && source < CONFIG_DRONE_ID)
-            ok = ok && (scan ? slam_peer_scan(source, session, index, revision, pose, scan)
+            ok = ok && (scan ? slam_peer_scan_ref(source, session, index, revision, pose, stored)
                   : slam_peer_pose(source, session, index, revision, pose));
     }
     xSemaphoreGive(s_peer_mutex);
@@ -451,7 +452,7 @@ static bool record_pose(void) {
         s_raw_poses[index][0] = x;
         s_raw_poses[index][1] = y;
         s_raw_poses[index][2] = yaw;
-        grid_store(CONFIG_DRONE_ID,index,&p,&sc);
+        grid_store(CONFIG_DRONE_ID,index,&p,&sc,NULL);
         s_node_idx++;
         ESP_LOGI(TAG, "Pose %d/%d: N=%.2f E=%.2f yaw=%.1fdeg", index + 1, GRAPH_MAX_POSES,
                  p.x, p.y, p.yaw * 180.0f / SLAM_PI);

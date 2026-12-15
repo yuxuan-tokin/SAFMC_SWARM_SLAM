@@ -202,14 +202,15 @@ static bool try_constraint(float poses[GRAPH_MAX_POSES][3], size_t ref, size_t c
     return ok;
 }
 
-/* Ordered C-SLAM. Only the raw scan ring is expendable. A peer's pose
- * revisions and measured transforms survive scan eviction until reset. */
+/* Map layers own remote geometry. The bridge serializes import, solve
+ * and session changes. Pose updates never mutate the borrowed scan. */
 #define PEER_IDS 31
 typedef struct {
     slam_pose_t pose;
     uint32_t revision;
     uint16_t checked; /* local graph size on previous search */
-    bool valid, received, matched;
+    bool valid, recent, matched;
+    const scan_t *scan;
 } remote_node_t;
 
 typedef struct {
@@ -221,8 +222,7 @@ typedef struct {
 typedef struct {
     remote_node_t *node;
     uint8_t peer;
-    scan_t scan;
-} remote_scan_t;
+} remote_ref_t;
 
 typedef struct {
     remote_node_t *node;
@@ -232,7 +232,7 @@ typedef struct {
 
 typedef struct {
     remote_graph_t peers[PEER_IDS];
-    remote_scan_t scans[GRAPH_MAX_POSES];
+    remote_ref_t recent[GRAPH_MAX_POSES]; /* Preserve original search priority. */
     peer_factor_t factors[GRAPH_MAX_POSES]; /* at most one per local node */
     size_t next;
 } peer_graph_t;
@@ -249,10 +249,10 @@ void slam_peer_reset(uint8_t self_id) {
 void slam_peer_forget(uint8_t peer) {
     if (!s_peers || peer >= PEER_IDS) return;
     for (size_t j = 0; j < GRAPH_MAX_POSES; j++) {
-        if (s_peers->scans[j].peer == peer) s_peers->scans[j].node = NULL;
+        if (s_peers->recent[j].peer == peer) s_peers->recent[j].node = NULL;
         if (s_peers->factors[j].peer == peer) s_peers->factors[j].node = NULL;
-        /* Newly unoccupied local nodes can be matched by another peer. */
-        if (s_peers->scans[j].node) s_peers->scans[j].node->checked = 0;
+        for (int p = 0; p < PEER_IDS; ++p)
+            s_peers->peers[p].nodes[j].checked = 0;
     }
     memset(&s_peers->peers[peer], 0, sizeof(remote_graph_t));
     s_num_constraints = 0;
@@ -279,25 +279,38 @@ bool slam_peer_pose(uint8_t peer, uint32_t session, uint16_t index,
     return true;
 }
 
-bool slam_peer_scan(uint8_t peer, uint32_t session, uint16_t index,
+bool slam_peer_scan_ref(uint8_t peer, uint32_t session, uint16_t index,
                     uint32_t revision, const slam_pose_t *pose, const scan_t *scan) {
     if (!scan || !slam_peer_pose(peer, session, index, revision, pose)) return false;
     remote_node_t *node = &s_peers->peers[peer].nodes[index];
-    if (node->received) return true;
-    node->received = true;
-    remote_scan_t *slot = &s_peers->scans[s_peers->next];
+    if (node->scan) return true;
+    node->scan = scan;
+    remote_ref_t *slot = &s_peers->recent[s_peers->next];
     s_peers->next = (s_peers->next + 1) % GRAPH_MAX_POSES;
+    if (slot->node) slot->node->recent = false;
+    node->recent = true;
     slot->peer = peer;
     slot->node = node;
-    slot->scan = *scan;
     return true;
 }
 
 static void peer_constraints(float poses[][3], size_t n, slam_report_t *rep) {
     if (!s_peers) return;
-    for (size_t k = 0; k < GRAPH_MAX_POSES; k++) {
-        remote_scan_t *slot = &s_peers->scans[k];
-        remote_node_t *node = slot->node;
+    /* Visit recent references in the same order as before. Older scans
+     * can still match newly explored areas without displacing a recent match. */
+    for (size_t k = 0; k < GRAPH_MAX_POSES * (1u + PEER_IDS); ++k) {
+        remote_node_t *node;
+        uint8_t peer;
+        if (k < GRAPH_MAX_POSES) {
+            node = s_peers->recent[k].node;
+            peer = s_peers->recent[k].peer;
+        } else {
+            peer = k / GRAPH_MAX_POSES - 1;
+            remote_graph_t *g = &s_peers->peers[peer];
+            if (!g->active) { k += GRAPH_MAX_POSES - 1; continue; }
+            node = &g->nodes[k % GRAPH_MAX_POSES];
+            if (node->recent || !node->scan) continue;
+        }
         if (!node || node->matched || node->checked >= n) continue;
         const slam_pose_t p = node->pose;
         size_t best = 0;
@@ -315,13 +328,13 @@ static void peer_constraints(float poses[][3], size_t n, slam_report_t *rep) {
         const float ref[] = {0, 0, p.yaw};
         const float cur[] = {poses[best][0] - p.x, poses[best][1] - p.y, poses[best][2]};
         icp_points_t *a = (icp_points_t *)s_ref_buf, *b = (icp_points_t *)s_cur_buf;
-        scan_extract_points(&slot->scan, 0, 0, ref[2], a);
+        scan_extract_points(node->scan, 0, 0, ref[2], a);
         scan_extract_points(&s_cur_scan, cur[0], cur[1], cur[2], b);
         constraint match;
         rep->peer_attempts++;
         if (comp_constr(a, b, ref, cur, 0, (int16_t)best, &match)) {
             peer_factor_t *f = &s_peers->factors[best];
-            f->peer = slot->peer;
+            f->peer = peer;
             f->node = node;
             node->matched = true;
             memcpy(f->z, match.z, sizeof(f->z));
