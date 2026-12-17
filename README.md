@@ -417,3 +417,7 @@ The most relevant project changes are the NanoSLAM bridge and upload in `main/sl
 acquisition and recovery in `main/tof_task.c`, PX4 pose handling (raw XY for SLAM while SLAM_JUMP_CORRECTION_ENABLED is 0)
 in `main/mavlink_task.c`, and the SLAM implementation in `components/nanoslam/`. See `UREX_INTEGRATION.md` for the current
 status and the paired mapping experiment above for reproduction steps and interpretation guidance.
+
+## Interactive presentation
+
+[Download the standalone HTML deck](https://raw.githubusercontent.com/yuxuan-tokin/SAFMC_SWARM_SLAM/main/docs/slides/index.html) or open docs/slides/index.html locally in Chrome. Scroll to slide 12 and press Play for the three-drone Gazebo replay. The viewer uses recorded data and runs offline.
