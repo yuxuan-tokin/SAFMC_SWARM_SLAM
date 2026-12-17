@@ -420,4 +420,4 @@ status and the paired mapping experiment above for reproduction steps and interp
 
 ## Interactive presentation
 
-[Download the standalone HTML deck](https://raw.githubusercontent.com/yuxuan-tokin/SAFMC_SWARM_SLAM/main/docs/slides/index.html) or open docs/slides/index.html locally in Chrome. Scroll to slide 12 and press Play for the three-drone Gazebo replay. The viewer uses recorded data and runs offline.
+[Download the standalone HTML deck](https://raw.githubusercontent.com/yuxuan-tokin/SAFMC_SWARM_SLAM/main/docs/slides/index.html) or open docs/slides/index.html locally in Chrome. Choose from 17 saved experiments on slide 25 (lightweight default) or slide 28 (Gazebo default). Press Play to begin. The viewer uses recorded data and runs offline.
