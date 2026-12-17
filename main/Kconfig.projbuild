@@ -270,7 +270,7 @@ menu "Drone Configuration"
         int "Reject an in-flight optimisation that moves the newest pose by more than (cm)"
         depends on NANOSLAM_ENABLED
         range 5 500
-        default 50
+        default 100
         help
           Protects the live map frame from a bad loop closure. The
           post-flight optimisation is not limited.
@@ -299,7 +299,7 @@ menu "Drone Configuration"
         default n
         help
           Off (default): odometry edges come from the raw PX4 poses and edges
-          are weighted per axis (odometry 8 cm / 0.1 deg, ICP 3 cm / 3 deg), so
+          are weighted per axis (odometry 8 cm / 0.125 deg, ICP 3 cm / 2 deg), so
           PX4's precise gyro heading is not overridden by noisy ICP headings.
           On: ICP edges get 20x the information of odometry in every axis, as
           in ETH's code. Odometry edges still come from the raw poses.

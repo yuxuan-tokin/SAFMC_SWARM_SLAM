@@ -24,7 +24,31 @@ static void solve(unsigned attempts, unsigned active) {
     assert(peers == active);
 }
 
+static void fixed_target_tests(void) {
+    /* One external pose rotates and translates the whole straight track. */
+    float track[] = {0,0,0, 1,0,0, 2,0,0};
+    float a = 0.1f;
+    constraint end = {2, LS_FIXED_TARGET, {2*cosf(a)+.1f, 2*sinf(a), a}};
+    assert(ls_slam(track, NULL, &end, 3, 1));
+    for (int i=0;i<3;++i) {
+        assert(fabsf(track[3*i] - (.1f+i*cosf(a))) < .001f);
+        assert(fabsf(track[3*i+1] - i*sinf(a)) < .001f);
+        assert(fabsf(track[3*i+2] - a) < .001f);
+    }
+    /* Symmetric conflicting targets should balance, regardless of order. */
+    constraint pair[] = {{1, LS_FIXED_TARGET, {1.1f,0,0}},
+                         {1, LS_FIXED_TARGET, {.9f,0,0}}};
+    float line[] = {0,0,0, 1,0,0};
+    assert(ls_slam(line, NULL, pair, 2, 2));
+    assert(fabsf(line[3]-1.f)<.001f);
+    float wrap[] = {0,0,3.13f, 0,0,3.13f};
+    constraint crossing = {1, LS_FIXED_TARGET, {0,0,-3.13f}};
+    assert(ls_slam(wrap, NULL, &crossing, 2, 1));
+    assert(fabsf(wrap[2]-3.1531853f)<.001f);
+}
+
 int main(void) {
+    fixed_target_tests();
     assert(slam_graph_init());
     slam_graph_reset();
     slam_peer_reset(3);
@@ -55,6 +79,7 @@ int main(void) {
     assert(slam_peer_pose(0, 1, 0, 1, &local));
     solve(GRAPH_MAX_POSES, 1);
     assert(x[2][0] > local.x + 0.05f && x[2][0] < peer.x + 0.001f);
+    assert(fabsf(x[0][0] - (start.x + .1f)) < .001f);
     float corrected = x[2][0];
     slam_commit_poses(x, 3);
     solve(0, 1);

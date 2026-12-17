@@ -27,6 +27,9 @@ typedef struct {
     float z[3];
 } measurement;
 
+/* A unary observation of fromIdx in the shared frame. z = (x,y,yaw). */
+#define LS_FIXED_TARGET (-1)
+
 void linearize_pose_pose_constraint(float *x1, float *x2, float *z, float A[3][3], float B[3][3], float *e);
 
 void build_H_and_b(float *x,
@@ -49,7 +52,7 @@ void forward_substitution(sparseMatrix *L, float *b, int N);
 void backward_substitution(sparseMatrix *L, float *b, int N);
 
 /* Three Gauss-Newton iterations over the pose graph (x = [x y yaw] per pose,
- * pose 0 anchored). Odometry edges come from the current x; constraints[i]
+ * pose 0 anchored unless fixed targets provide the reference). Odometry edges come from the current x; constraints[i]
  * must have fromIdx > toIdx (newer -> older), as build_H_and_b stores the
  * off-diagonal blocks in the lower triangle. Returns false, leaving x
  * unchanged, if the sparse matrices overflow or the update is not finite. */

@@ -550,7 +550,7 @@ static void test_end_to_end_room_loop_at(slam_icp_method_t method, int columns, 
     truth[n][0] = way[4][0]; truth[n][1] = way[4][1]; truth[n][2] = DEG(10); n++;
 
     /* Odometry: PX4-like 0.05 deg yaw drift and 4% scale error per step. The
-     * default weights trust odometry heading to 0.1 deg per step, so ICP's job
+     * default weights trust odometry heading to 0.125 deg per step, so ICP's job
      * here is the position (scale) error. */
     memcpy(odom[0], truth[0], sizeof(odom[0]));
     for (int i = 1; i < n; i++) {

@@ -82,14 +82,15 @@ A reading angled 12° above world horizontal is excluded even on a level drone.
 ### How constraints affect the graph
 
 The raw odometry increments link successive nodes. ICP estimates relative
-motion from overlapping scans. Local loop matching considers the nearest
+motion from overlapping scans. For local and peer ICP, both clouds use the
+reference scan’s origin and axes before 3 cm voxel filtering. Local loop matching considers the nearest
 earlier candidate at least five nodes back, under 1.5 m away and within
 0.8 radians of heading. Point-to-line ICP rejects corrections over 30 cm
 or 15° and applies fit and overlap checks. A failed match adds no ICP
 constraint. Odometry still connects the poses.
 
 The [default optimizer weights](components/nanoslam/slam.h) use 8 cm and
-0.1° per odometry edge, and 3 cm and 3° per ICP edge. These are assumed
+0.125° per odometry edge, and 3 cm and 2° per ICP edge. These are assumed
 uncertainties, separate from the noise applied by any simulator. The
 latest optimized pose composed with the inverse raw pose gives the
 map-to-odometry transform for subsequent nodes.

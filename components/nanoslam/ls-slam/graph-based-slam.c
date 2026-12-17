@@ -137,11 +137,15 @@ void build_H_and_b(float *x,
 
     int16_t dim = 3 * nr_of_poses;
 
-    insert_element(H, dim, 0, 0, s_prior);
-    insert_element(H, dim, 1, 1, s_prior);
+    /* A fixed SE(2) target already removes all three gauge freedoms. */
+    float anchor = s_prior;
+    for (int i = 0; i < nr_of_constr; ++i)
+        if (constraints[i].toIdx == LS_FIXED_TARGET) anchor = 0.0f;
+    insert_element(H, dim, 0, 0, anchor);
+    insert_element(H, dim, 1, 1, anchor);
     insert_element(H, dim, 2, 0, 0);
     insert_element(H, dim, 2, 1, 0);
-    insert_element(H, dim, 2, 2, s_prior);
+    insert_element(H, dim, 2, 2, anchor);
 
     for (int16_t i = 1; i < nr_of_poses; i++) {
         if (skip && skip[i - 1]) continue;
@@ -186,6 +190,19 @@ void build_H_and_b(float *x,
     for (int16_t i = 0; i < nr_of_constr; i++) {
         int fromIdx = constraints[i].fromIdx;
         int toIdx = constraints[i].toIdx;
+        if (toIdx == LS_FIXED_TARGET) {
+            /* Isotropic XY covariance allows residuals in world axes. */
+            for (int k = 0; k < 3; ++k) {
+                int j = 3 * fromIdx + k;
+                float sigma = k == 2 ? s_weights.icp_sigma_yaw : s_weights.icp_sigma_xy;
+                float w = 1.0f / (sigma * sigma);
+                float r = constraints[i].z[k] - x[j];
+                if (k == 2) r = atan2f(sinf(r), cosf(r));
+                add_to_element(H, dim, j, j, w);
+                b[j] += w * r;
+            }
+            continue;
+        }
         const float info = 1.0f; /* weights applied in weigh_rows */
         memcpy(z, constraints[i].z, sizeof(z));
 

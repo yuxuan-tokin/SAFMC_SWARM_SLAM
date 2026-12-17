@@ -36,7 +36,7 @@ Details follow in the sections below.
 | --- | --- | --- | --- |
 | 1 | Point-to-point ICP (SVD) | Point-to-line ICP (`CONFIG_NANOSLAM_ICP_POINT_TO_LINE`, default on) | Point-to-point slides scans along walls (2.4 deg / 81 mm on resampled walls); maps 0.3-0.4 cm sharper on real flights |
 | 2 | Odometry edges computed from the current pose estimates | Odometry edges from the raw (jump-free) PX4 poses | In flight the graph is solved, committed and solved again every 5 poses; ETH's form re-counts each earlier correction. Replay: halves the map twist on big flights |
-| 3 | ICP edges 20x the information of odometry, in every axis (x, y, yaw alike) | Per-axis: odometry 8 cm / 0.1 deg, ICP 3 cm / 3 deg (`CONFIG_NANOSLAM_ETH_WEIGHTS` restores ETH) | PX4's gyro heading (<= 0.03 deg/s drift) is much better than one ICP match (+-1-2 deg, outliers to 8 deg); ETH's weights let ICP noise rotate whole maps 3-7 deg. Heading now follows PX4; ICP corrects position |
+| 3 | ICP edges 20x the information of odometry, in every axis (x, y, yaw alike) | Per-axis: odometry 8 cm / 0.125 deg, ICP 3 cm / 2 deg (`CONFIG_NANOSLAM_ETH_WEIGHTS` restores ETH) | PX4's gyro heading (<= 0.03 deg/s drift) is much better than one ICP match (+-1-2 deg, outliers to 8 deg); ETH's weights let ICP noise rotate whole maps 3-7 deg. Heading now follows PX4; ICP corrects position |
 | 4 | Loop-closure constraints only; their off-diagonal Hessian entries are inserted (overwrite) | ICP constraints between consecutive scans as well as loop closures; entries accumulated | A consecutive-scan constraint shares its pose pair with an odometry edge; overwriting gave -20 instead of -21 and a wrong step |
 | 5 | Sparse capacity 9 x MAX_SIZE; overflow halts the processor | Full lower triangle in PSRAM; overflow detected, solve rejected | A real 34-pose flight needed 1748 > 1728 entries |
 | 6 | At most 50 constraints | 128 plus GRAPH_MAX_POSES, uploaded in chunks | A 43-pose flight produced at least 64 constraints; a lower cap drops loop closures |
@@ -75,10 +75,18 @@ unchanged within +-0.9 cm (all-wall spread, a coarser metric than the table abov
 with IMU1's 0.3-0.5 deg/s drift on 2026-11-07), so check PX4's heading first if a map is curved.
 Rotation already present in the raw PX4 map (heading at arm, ToF ring mount) is unaffected.
 
+**2026-12-16 — Yaw weights after local-frame ICP.** The default per-edge yaw
+sigmas are now 0.125° for odometry and 2° for ICP. The earlier results above
+used the previous weights. In the two-flight replay, this reduced flight 40
+collaborative position RMSE under the rear-wall heading assumption from
+60.87 to 24.84 cm. Under the dataset fit it increased from 76.08 to 77.22 cm.
+These are sensitivity tests on the same recordings. Use a common heading
+reference at launch. Peer ICP does not reliably recover a 5° placement error.
+
 Unit tests: `test_weights_reproduce_eth`, `test_per_axis_weights_keep_good_heading` (ETH 4.9 deg
-vs per-axis 0.01 deg heading error), `test_repeated_passes_do_not_compound`,
-`test_run16_heading_follows_px4` (run 16's real graph: 0.10 deg heading change, ICP still moves
-poses by up to 24 cm).
+vs per-axis 0.02 deg heading error), `test_repeated_passes_do_not_compound`,
+`test_run16_heading_follows_px4` (run 16's real graph: 0.34 deg heading change, ICP still moves
+poses by up to 26 cm).
 
 ## ICP method
 
@@ -105,3 +113,9 @@ Host replay of the two 2026-11-08 rectangle flights (wall spread, lower is sharp
 cmake -S components/nanoslam -B /tmp/nanoslam-build
 cmake --build /tmp/nanoslam-build && ctest --test-dir /tmp/nanoslam-build --output-on-failure
 ```
+
+### Experimental external peer targets (codex/external-peer)
+
+An accepted peer observation sets a fixed shared-frame target for the matching local node during each solve. The optimizer uses the existing ICP standard deviations and wraps yaw residuals. When any such target is active it supplies the reference for the connected odometry chain. Otherwise the original pose-zero anchor applies. Diagnostic uploads still express a peer target relative to node zero for compatibility. Those exported edges cannot reproduce the unary solve.
+
+Host placement sweep, 228 paired runs over three lightweight layouts and one Gazebo replay, no packet loss, 48 poses each. With opposite 2.5 degree yaw offsets on drones 1 and 2, mean trajectory RMSE fell from 68.48 to 26.57 cm. At 5 degrees all 16 exceeded 50 cm. Position-only mean RMSE increased from 30.49 to 30.66 cm. Four of 456 non-reference trajectories newly exceeded or reached 50 cm, including seed 17, drone 2, Y offset -20 cm (20.91 to 65.56 cm). A single inaccurate observation can move the full graph. Keep experimental pending validation. No flight or embedded timing tests.

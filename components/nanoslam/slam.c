@@ -53,8 +53,8 @@ static const char *TAG = "slam";
 static slam_icp_method_t s_icp_method = SLAM_ICP_POINT_TO_LINE;
 
 /* Default edge weights (see slam_set_weights). PX4's gyro heading is trusted
- * to 0.1 deg per step, ICP to ~3 deg; ICP position (3 cm) is trusted more than
- * optical-flow odometry (8 cm). Chosen on host replays of the 2026-11-08
+ * to 0.125 deg per step, ICP to 2 deg; ICP position (3 cm) is trusted more than
+ * optical-flow odometry (8 cm). Checked against the 2026-11-08
  * flights: ETH's 20x isotropic ICP weighting rotated the big-space maps 3-6 deg
  * away from PX4's (stable) heading, and 1 deg per step still let a few bad
  * early loop closures rotate run16 by up to 3.8 deg. */
@@ -96,7 +96,8 @@ static float inlier_ratio_of(const icp_points_t *ref_scan, const icp_points_t *c
 /* ICP of cur_scan onto ref_scan (both world frame at the current pose
  * estimates). On success writes a constraint cur -> ref (fromIdx > toIdx, as
  * build_H_and_b requires). */
-static bool comp_constr(const icp_points_t *ref_scan, const icp_points_t *cur_scan,
+#define PEER_MAX_TRANS_M 0.50f
+static bool comp_constr(bool remote, const icp_points_t *ref_scan, const icp_points_t *cur_scan,
                         const float *ref_pose, const float *cur_pose,
                         int16_t ref_pose_idx, int16_t cur_pose_idx,
                         constraint *out_cons) {
@@ -110,7 +111,11 @@ static bool comp_constr(const icp_points_t *ref_scan, const icp_points_t *cur_sc
     const bool line = s_icp_method == SLAM_ICP_POINT_TO_LINE;
     icp_line_info_t line_info = {0};
     if (line) {
-        if (!icp_point_to_line(ref_scan, cur_scan, NULL, &icp_tr, &icp_rot, &line_info)) {
+        icp_line_config_t peer = icp_line_default_config();
+        peer.max_distance_m = 0.40f;
+        peer.min_overlap = 0.60f;
+        peer.max_rmse_m = 0.04f;
+        if (!icp_point_to_line(ref_scan, cur_scan, remote ? &peer : NULL, &icp_tr, &icp_rot, &line_info)) {
             s_line_rejects[line_info.status]++;
             NS_LOGD(TAG, "ICP %d->%d rejected: %s (overlap %.2f, rmse %.3f, last step %.5f m %.5f rad)",
                     cur_pose_idx, ref_pose_idx, icp_line_status_name(line_info.status),
@@ -135,7 +140,7 @@ static bool comp_constr(const icp_points_t *ref_scan, const icp_points_t *cur_sc
      * about the world origin, so it also contains R*pose. */
     float trans_dist = hypotf(x - cur_pose[0], y - cur_pose[1]);
     const float max_rot = line ? ICP_LINE_MAX_ROT_RAD : ICP_MAX_ROT_RAD;
-    const float max_trans = line ? ICP_LINE_MAX_TRANS_M : ICP_MAX_TRANS_M;
+    const float max_trans = line ? (remote ? PEER_MAX_TRANS_M : ICP_LINE_MAX_TRANS_M) : ICP_MAX_TRANS_M;
     if (fabsf(icp_rot) > max_rot || trans_dist > max_trans) {
         if (line) s_line_rejects[0]++; /* slot 0 counts large corrections */
         NS_LOGD(TAG, "ICP %d->%d rejected: rot=%.2f trans=%.2f",
@@ -171,6 +176,15 @@ static scan_t s_cur_scan;
 static uint8_t s_ref_buf[POINTS_SIZEOF(POINTS_IN_SCAN)] __attribute__((aligned(4)));
 static uint8_t s_cur_buf[POINTS_SIZEOF(POINTS_IN_SCAN)] __attribute__((aligned(4)));
 
+/* Express the current scan in the reference scan axes. Suppress sub-micron
+ * and sub-microradian roundoff from subtracting global float poses: otherwise
+ * a point on a voxel boundary can change bins after a rigid frame rotation. */
+static void icp_relative_pose(float ref[3], float cur[3], float out[3]) {
+    measurement_from_poses(ref, cur, out);
+    out[2] = wrap_pi(out[2]);
+    for (int i = 0; i < 3; ++i) out[i] = roundf(out[i] * 1e6f) / 1e6f;
+}
+
 static bool try_constraint(float poses[GRAPH_MAX_POSES][3], size_t ref, size_t cur,
                            uint8_t kind) {
     if (s_num_constraints >= SLAM_MAX_CONSTRAINTS) return false;
@@ -179,19 +193,16 @@ static bool try_constraint(float poses[GRAPH_MAX_POSES][3], size_t ref, size_t c
     }
     icp_points_t *ref_cloud = (icp_points_t *)s_ref_buf;
     icp_points_t *cur_cloud = (icp_points_t *)s_cur_buf;
-    /* Run ICP in a frame centred on the reference pose. ICP rotates about the
-     * origin, so with points far from it (PX4's origin drifts with removed
-     * resets: ~77 m on 2026-11-13 run 2) rotation and translation become
-     * indistinguishable and point-to-line rejected every match. The
-     * constraint is relative, so the shift does not change it. */
-    const float ref_local[3] = {0.0f, 0.0f, poses[ref][2]};
-    const float cur_local[3] = {poses[cur][0] - poses[ref][0], poses[cur][1] - poses[ref][1],
-                                poses[cur][2]};
+    /* Use the reference axes as well as its origin. Otherwise rotating
+     * the world changes the 3 cm voxel bins before ICP even begins. */
+    const float ref_local[3] = {0};
+    float cur_local[3];
+    icp_relative_pose(poses[ref], poses[cur], cur_local);
     scan_extract_points(&s_ref_scan, ref_local[0], ref_local[1], ref_local[2], ref_cloud);
     scan_extract_points(&s_cur_scan, cur_local[0], cur_local[1], cur_local[2], cur_cloud);
 
     constraint cons;
-    bool ok = comp_constr(ref_cloud, cur_cloud, ref_local, cur_local,
+    bool ok = comp_constr(false, ref_cloud, cur_cloud, ref_local, cur_local,
                           (int16_t)ref, (int16_t)cur, &cons);
     if (ok) {
         s_constraints[s_num_constraints] = cons;
@@ -325,14 +336,17 @@ static void peer_constraints(float poses[][3], size_t n, slam_report_t *rep) {
         }
         node->checked = (uint16_t)n;
         if (!best || !slam_graph_get_scan(best, &s_cur_scan)) continue;
-        const float ref[] = {0, 0, p.yaw};
-        const float cur[] = {poses[best][0] - p.x, poses[best][1] - p.y, poses[best][2]};
+        /* The peer scan is the reference. comp_constr still returns the
+         * local-to-peer measurement used by the global pose graph. */
+        const float ref[3] = {0};
+        float peer_pose[3] = {p.x, p.y, p.yaw}, cur[3];
+        icp_relative_pose(peer_pose, poses[best], cur);
         icp_points_t *a = (icp_points_t *)s_ref_buf, *b = (icp_points_t *)s_cur_buf;
         scan_extract_points(node->scan, 0, 0, ref[2], a);
         scan_extract_points(&s_cur_scan, cur[0], cur[1], cur[2], b);
         constraint match;
         rep->peer_attempts++;
-        if (comp_constr(a, b, ref, cur, 0, (int16_t)best, &match)) {
+        if (comp_constr(true, a, b, ref, cur, 0, (int16_t)best, &match)) {
             peer_factor_t *f = &s_peers->factors[best];
             f->peer = peer;
             f->node = node;
@@ -355,12 +369,12 @@ static void peer_constraints(float poses[][3], size_t n, slam_report_t *rep) {
         float d = hypotf(target[0] - poses[i][0], target[1] - poses[i][1]);
         float a = fabsf(wrap_pi(yaw - poses[i][2]));
         bool line = s_icp_method == SLAM_ICP_POINT_TO_LINE;
-        if (!(d <= (line ? ICP_LINE_MAX_TRANS_M : ICP_MAX_TRANS_M)) ||
+        if (!(d <= (line ? PEER_MAX_TRANS_M : ICP_MAX_TRANS_M)) ||
             !(a <= (line ? ICP_LINE_MAX_ROT_RAD : ICP_MAX_ROT_RAD))) continue;
         constraint *edge = &s_constraints[s_num_constraints];
         edge->fromIdx = (int16_t)i;
-        edge->toIdx = 0;
-        measurement_from_poses(target, poses[0], edge->z);
+        edge->toIdx = LS_FIXED_TARGET;
+        memcpy(edge->z, target, sizeof(target));
         s_kinds[s_num_constraints++] = SLAM_CONSTRAINT_PEER;
         rep->peer_accepted++;
     }
@@ -447,6 +461,16 @@ size_t slam_optimize(float poses[GRAPH_MAX_POSES][3], slam_report_t *report) {
                                   (int16_t)total_poses, (int16_t)s_num_constraints);
     for (size_t i = 0; i < total_poses; i++) {
         poses[i][2] = wrap_pi(poses[i][2]);
+    }
+    /* Preserve the existing diagnostic upload schema. These relative
+     * edges are for display only, never reused by the next solve. */
+    for (size_t i = 0; i < s_num_constraints; ++i) {
+        constraint *edge = &s_constraints[i];
+        if (edge->toIdx != LS_FIXED_TARGET) continue;
+        float target[3];
+        memcpy(target, edge->z, sizeof(target));
+        edge->toIdx = 0;
+        measurement_from_poses(target, poses[0], edge->z);
     }
     rep.solve_ms = (uint32_t)((NS_NOW_US() - t_solve_us) / 1000u);
 
